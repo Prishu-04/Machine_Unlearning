@@ -1,0 +1,25 @@
+mode: B
+.
+seed: 20261225
+
+paths:
+  db_path: data/pgmu.sqlite3
+  generated_dir: data/generated
+  adapters_dir: artifacts/adapters
+  reports_dir: artifacts/reports
+  results_dir: results/raw
+
+logging:
+  level: INFO        
+  format: json     
+
+api:
+  host: 127.0.0.1    
+  port: 8000
+
+models:
+  generator_model_id: null
+  embedding_model_id: null
+
+adapter:
+  training_enabled: false
