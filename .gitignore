@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets (no .env file is used in Phase 1; this guards against accidents)
+.env
+.env.*
+!.env.example
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+
+# Generated synthetic data and derived indexes (synthetic-only, reproducible from a seed)
+data/
+
+# Model downloads, adapters, checkpoints
+.hf_cache/
+models/
+artifacts/adapters/
+*.safetensors
+*.gguf
+*.ckpt
+*.pt
+*.pth
+*.bin
+checkpoints/
+
+# Logs
+logs/
+*.log
+
+# Raw experiment outputs. Revisit when experiments exist: decide which results
+# (tables, figures, raw runs) are deliverables to commit.
+results/raw/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
