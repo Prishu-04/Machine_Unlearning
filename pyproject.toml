@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pgmu"
+dynamic = ["version"]
+description = "PGMU: Provenance-Guided Modular Unlearning - local research prototype (synthetic data only)"
+readme = "README.md"
+requires-python = ">=3.11"
+
+# Single source of truth for dependencies. Exact pins come from the Phase 0
+# environment assessment (sections 2 and 8). Packages are added here only in the
+# phase that first uses them (numpy and scikit-learn arrive with retrieval).
+dependencies = [
+    "fastapi==0.168.3",
+    "uvicorn==0.58.0",
+    "pydantic==2.14.4",
+    "PyYAML==6.0.5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==9.2.0",
+    "httpx==0.29.0",
+]
+# Mode B model stack. NOT installed in Phase 1; install only after the Mode B
+# gate (docs/environment_assessment.md, section 6) is approved.
+model = [
+    "torch==2.16.0",
+    "transformers==5.27.1",
+    "peft==0.22.0",
+    "accelerate==1.16.0",
+    "sentence-transformers==6.3.0",
+    "huggingface-hub==2.8.0",
+    "tokenizers==0.23.3",
+    "safetensors==0.8.0",
+]
+
+[project.scripts]
+pgmu = "pgmu.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "pgmu.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
