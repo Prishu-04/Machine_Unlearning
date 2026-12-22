@@ -1,0 +1,15 @@
+# Small sample configuration for a quick end-to-end check of dataset generation.
+#   python -m pgmu generate --config configs/dataset_small.yaml
+# Writes to a separate database so it never touches data/pgmu.sqlite3.
+# Paths are relative to the directory you run the command from (the repository root).
+
+mode: B
+seed: 7
+
+paths:
+  db_path: data/sample.sqlite3
+
+generator:
+  users: 2
+  facts_per_user: 3
+  exposure_counts: [1, 3, 5]
