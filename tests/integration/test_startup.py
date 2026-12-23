@@ -90,7 +90,7 @@ def test_unknown_command_is_rejected(repo_root: Path) -> None:
 @pytest.mark.parametrize("module", _module_names())
 def test_every_module_imports_in_a_fresh_interpreter(module: str) -> None:
     """Importing each module alone catches circular imports that depend on import order."""
-    done = subprocess.run([sys.executable, "-I", "-c", f"import {module}"], capture_output=True, text=True, timeout=120)
+    done = subprocess.run([sys.executable, "-E", "-P", "-c", f"import {module}"], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
 
 
