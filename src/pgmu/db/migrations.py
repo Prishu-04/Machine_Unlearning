@@ -232,12 +232,54 @@ _M5_PAYLOADS = Migration(
     ),
 )
 
+_M6_DELETION_ENGINE = Migration(
+    6,
+    "deletion_engine",
+    (
+        # Rebuilt to add the 'user' item type and the 'skipped' state.
+        """CREATE TABLE deletion_manifest_new (
+    request_id    TEXT NOT NULL REFERENCES deletion_requests (request_id),
+    artifact_id   TEXT NOT NULL,
+    artifact_type TEXT NOT NULL
+                  CHECK (artifact_type IN ('user','fact','document','chunk','embedding','cache_entry','adapter')),
+    action        TEXT NOT NULL CHECK (action IN ('delete','invalidate','rebuild','unload_and_delete')),
+    status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','completed','failed','skipped','not_applicable')),
+    error_code    TEXT,
+    PRIMARY KEY (request_id, artifact_id, artifact_type),
+    CHECK ((status = 'failed') = (error_code IS NOT NULL))
+) STRICT""",
+        "INSERT INTO deletion_manifest_new SELECT * FROM deletion_manifest",
+        "DROP TABLE deletion_manifest",
+        "ALTER TABLE deletion_manifest_new RENAME TO deletion_manifest",
+        "CREATE INDEX idx_deletion_manifest_request ON deletion_manifest (request_id)",
+        "CREATE UNIQUE INDEX idx_deletion_requests_target ON deletion_requests (user_id, scope, ifnull(fact_id, ''))",
+        """CREATE TABLE deletion_components (
+    request_id TEXT NOT NULL REFERENCES deletion_requests (request_id),
+    component  TEXT NOT NULL,
+    required   INTEGER NOT NULL CHECK (required IN (0, 1)),
+    status     TEXT NOT NULL CHECK (status IN ('pending','completed','failed','skipped','not_applicable')),
+    error_code TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (request_id, component),
+    CHECK ((status = 'failed') = (error_code IS NOT NULL))
+) STRICT""",
+        # Retained facts that lose a shared chunk and need a clean one (opaque ids only).
+        """CREATE TABLE deletion_reindex (
+    request_id TEXT NOT NULL REFERENCES deletion_requests (request_id),
+    fact_id    TEXT NOT NULL,
+    PRIMARY KEY (request_id, fact_id)
+) STRICT""",
+    ),
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     _M1_CORE_LINEAGE,
     _M2_CACHE_AND_ADAPTERS,
     _M3_DELETION_AND_AUDIT,
     _M4_DATASET_RUNS,
     _M5_PAYLOADS,
+    _M6_DELETION_ENGINE,
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 

@@ -1,4 +1,5 @@
-"""Command-line entry point: ``python -m pgmu smoke | generate | ingest | inspect | demo | serve``."""
+"""Command-line entry point: ``python -m pgmu smoke | generate | ingest | inspect | demo | delete-fact |
+delete-user | deletion-status | serve``."""
 
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ from pgmu.core.config import ConfigError, load_settings
 from pgmu.core.safe_logging import configure_logging
 from pgmu.db.connection import IN_MEMORY, connect, transaction
 from pgmu.db.errors import DatabaseError, RepositoryError
+from pgmu.deletion.records import build_report
+from pgmu.deletion.service import DeletionRejected, delete_one_fact, delete_user
 from pgmu.demo import ingest_all, run_demo
 from pgmu.db.migrations import LATEST_VERSION, current_version, migrate
 from pgmu.generation.synthetic import GenerationError, exposure_histogram, generate_dataset
@@ -182,6 +185,43 @@ def run_demo_command(config_path: Path | None) -> tuple[int, dict[str, Any]]:
         return EXIT_CHECK_FAILED, {"status": "error", "error": str(exc)}
 
 
+def run_deletion(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """delete-fact, delete-user and deletion-status. Exit code 0 only for a completed request."""
+    try:
+        settings = load_settings(args.config)
+    except ConfigError as exc:
+        return EXIT_CONFIG_ERROR, {"status": "error", "error": str(exc)}
+    configure_logging(settings.logging.level, settings.logging.format)
+    if not settings.paths.db_path.is_file():
+        return EXIT_CHECK_FAILED, {"status": "error", "error": "database not found"}
+    conn = None
+    try:
+        conn = connect(settings.paths.db_path)
+        migrate(conn)
+        if args.command == "delete-fact":
+            try:
+                embedder = build_embedder(settings)
+            except EmbeddingUnavailableError:
+                embedder = None  # deletion must not depend on a model; re-indexing is reported as skipped
+            report = delete_one_fact(conn, args.user, args.fact, embedder, settings.retrieval.facts_per_chunk)
+        elif args.command == "delete-user":
+            report = delete_user(conn, args.user)
+        else:
+            report = build_report(conn, args.request)
+            if report is None:
+                return EXIT_CHECK_FAILED, {"status": "error", "error": "unknown request id"}
+        return (EXIT_OK if report["status"] == "completed" else EXIT_CHECK_FAILED), report
+    except DeletionRejected as exc:
+        return EXIT_CHECK_FAILED, {"status": "rejected", "error": str(exc)}
+    except (RepositoryError, DatabaseError) as exc:
+        return EXIT_CHECK_FAILED, {"status": "error", "error": str(exc)}
+    except sqlite3.Error as exc:
+        return EXIT_CHECK_FAILED, {"status": "error", "error_type": type(exc).__name__}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def run_serve(config_path: Path | None) -> int:
     try:
         settings = load_settings(config_path)
@@ -207,12 +247,21 @@ def _build_parser() -> argparse.ArgumentParser:
         ("ingest", "create documents, chunks and embeddings for the generated users"),
         ("inspect", "list artifact and cache ids, types and source ids (no payloads)"),
         ("demo", "synthetic retrieval demonstration in a temporary database"),
+        ("delete-fact", "delete one fact and everything derived from it"),
+        ("delete-user", "delete everything registered for one user"),
+        ("deletion-status", "show the value-free report of a deletion request"),
         ("serve", "run the local API on the configured loopback address"),
     ):
         sub = subcommands.add_parser(name, help=help_text)
         sub.add_argument("--config", type=Path, default=None, help="path to a YAML config (default: configs/default.yaml)")
         if name == "inspect":
             sub.add_argument("--user", default=None, help="show only this user id")
+        if name in ("delete-fact", "delete-user"):
+            sub.add_argument("--user", required=True, help="id of the requesting user")
+        if name == "delete-fact":
+            sub.add_argument("--fact", required=True, help="id of the fact to delete")
+        if name == "deletion-status":
+            sub.add_argument("--request", required=True, help="deletion request id")
     return parser
 
 
@@ -224,6 +273,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return code
     if args.command == "generate":
         code, report = run_generate(args.config)
+        print(json.dumps(report, indent=2))
+        return code
+    if args.command in ("delete-fact", "delete-user", "deletion-status"):
+        code, report = run_deletion(args)
         print(json.dumps(report, indent=2))
         return code
     if args.command in ("ingest", "inspect", "demo"):

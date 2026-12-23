@@ -1,6 +1,6 @@
 """PGMU: Provenance-Guided Modular Unlearning (research prototype, synthetic data only)."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from pgmu.core.safe_logging import install_default_handler
 

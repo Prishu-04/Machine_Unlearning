@@ -13,7 +13,7 @@ import sqlite3
 
 from pgmu.core.domain import Fact, User
 from pgmu.db.connection import transaction
-from pgmu.db.errors import DuplicateIdError, DuplicateValueError, NotFoundError, RepositoryError
+from pgmu.db.errors import DuplicateIdError, DuplicateValueError, InvalidStateError, NotFoundError, RepositoryError
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +73,11 @@ def add_fact(conn: sqlite3.Connection, fact: Fact) -> None:
             (synthetic canary values must be unique).
     """
     with transaction(conn):
-        if conn.execute("SELECT 1 FROM users WHERE user_id = ?", (fact.user_id,)).fetchone() is None:
+        owner = conn.execute("SELECT status FROM users WHERE user_id = ?", (fact.user_id,)).fetchone()
+        if owner is None:
             raise NotFoundError(f"user {fact.user_id} not found")
+        if owner[0] != "active":
+            raise InvalidStateError("user is not active")
         if conn.execute("SELECT 1 FROM facts WHERE fact_id = ?", (fact.fact_id,)).fetchone() is not None:
             raise DuplicateIdError(f"fact {fact.fact_id} already exists")
         if conn.execute("SELECT 1 FROM facts WHERE value = ?", (fact.value,)).fetchone() is not None:

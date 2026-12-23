@@ -36,6 +36,7 @@ class ArtifactType(StrEnum):
     ``Artifact`` can never have this type.
     """
 
+    USER = "user"
     FACT = "fact"
     DOCUMENT = "document"
     CHUNK = "chunk"
@@ -73,6 +74,7 @@ class ManifestItemStatus(StrEnum):
     PENDING = "pending"
     COMPLETED = "completed"
     FAILED = "failed"
+    SKIPPED = "skipped"
     NOT_APPLICABLE = "not_applicable"
 
 
@@ -133,8 +135,8 @@ class Artifact(_DomainModel):
 
     @model_validator(mode="after")
     def _check_lineage(self) -> Self:
-        if self.artifact_type is ArtifactType.FACT:
-            raise ValueError("a derived artifact cannot have type 'fact'")
+        if self.artifact_type in (ArtifactType.FACT, ArtifactType.USER):
+            raise ValueError("a derived artifact cannot have type 'fact' or 'user'")
         if len(set(self.source_fact_ids)) != len(self.source_fact_ids):
             raise ValueError("source_fact_ids must be unique")
         return self
