@@ -174,5 +174,5 @@ def test_domain_module_does_not_import_web_or_storage_frameworks() -> None:
         "bad = [m for m in ('fastapi', 'starlette', 'uvicorn', 'sqlite3', 'yaml') if m in sys.modules]; "
         "print(','.join(bad)); raise SystemExit(1 if bad else 0)"
     )
-    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-E", "-P", "-c", code], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, f"domain imported forbidden modules: {done.stdout.strip()} {done.stderr.strip()}"
