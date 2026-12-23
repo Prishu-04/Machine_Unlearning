@@ -2,7 +2,7 @@
 
 A local, reproducible research prototype that uses **synthetic data only**. It does not claim to delete information from ChatGPT, Claude, or any other provider's infrastructure.
 
-**Status: Phase 2 (data, storage, provenance).** Configuration, safe logging, domain types, a health endpoint, deterministic synthetic data generation, the SQLite schema with migrations, repositories for users/facts/artifacts, and fact-to-descendant lineage exist. Deletion, retrieval, cache and adapter logic, verification and reporting are **NOT IMPLEMENTED**. Cache, adapter and deletion tables exist as **schema only**. See `docs/architecture.md` and `docs/data_dictionary.md`.
+**Status: Phase 3 (retrieval and cache).** Synthetic data, SQLite schema, provenance, document/chunk ingestion, user-scoped retrieval and a response cache with source dependencies exist. The default embedder is a **non-semantic test backend**. Deletion, cache invalidation, adapters, verification and reporting are **NOT IMPLEMENTED**. See `docs/architecture.md` and `docs/data_dictionary.md`.
 
 ## Requirements
 
@@ -46,6 +46,18 @@ python -m pgmu generate --config configs\dataset_small.yaml
 
 Creates the SQLite database named in the config (`data/sample.sqlite3`), applies migrations, and stores a deterministic synthetic dataset (same seed, same output). It prints counts only, never fact values, and refuses to run against a database that already holds data (exit 1). `data/` is git-ignored.
 
+## Retrieval
+
+```bat
+python -m pgmu demo
+python -m pgmu ingest --config configs\dataset_small.yaml
+python -m pgmu inspect --config configs\dataset_small.yaml
+```
+
+`demo` runs generate, ingest, retrieval and cache in a temporary database and prints counts only. `ingest` needs `generate` first and runs once per database. `inspect` lists ids, types and source ids, never payloads (`--user ID` limits it to one user).
+
+Optional real embedder (NOT RUN by the author): install the `model` extra, download a model yourself, then set `retrieval.backend: sentence_transformers` and `models.embedding_model_id`. To run its test, set `PGMU_TEST_EMBEDDING_MODEL` to the model id.
+
 ## Run the local API
 
 ```bat
@@ -71,8 +83,11 @@ src/pgmu/db/                connection, migrations, errors
 src/pgmu/storage/           repositories, dataset storage
 src/pgmu/provenance/        artifact registration, descendant lookup
 src/pgmu/generation/        deterministic synthetic data
+src/pgmu/ingestion/         documents, chunks, embeddings from facts
+src/pgmu/retrieval/         embedders, user-scoped search
+src/pgmu/cache/             response cache with source facts
 src/pgmu/api/               FastAPI app (health only)
-src/pgmu/cli.py             `python -m pgmu smoke | generate | serve`
+src/pgmu/cli.py             `python -m pgmu smoke | generate | ingest | inspect | demo | serve`
 tests/unit, tests/integration
 ```
 
