@@ -35,7 +35,7 @@ def test_app_starts_and_health_endpoint_reports_status(default_config: Path) -> 
     assert body["mode"] == "B"
     assert body["adapter_training_enabled"] is False
     assert body["components"] == COMPONENT_STATUS
-    assert body["components"]["deletion"] == "NOT IMPLEMENTED"
+    assert body["components"]["deletion"].startswith("PARTIAL")
 
 
 def test_unknown_route_returns_404(default_config: Path) -> None:
