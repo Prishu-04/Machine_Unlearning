@@ -1,4 +1,4 @@
-# PGMU Data Dictionary (Phase 3)
+# PGMU Data Dictionary (Phase 4)
 
 Schema version **4** (`pgmu.db.migrations`). All data is synthetic. Status labels: **IMPLEMENTED**, **SCHEMA ONLY** (table exists and its constraints are tested, but no repository code yet), **NOT IMPLEMENTED**.
 
@@ -66,19 +66,19 @@ Vector detail for an `embedding` artifact. `artifact_id` (PK) is the embedding a
 ### `cache_key_secret` (IMPLEMENTED, migration 5)
 One row holding a random 32-byte key **S** for HMAC cache keys.
 
-### `cache_entries`, `cache_sources` (IMPLEMENTED; no invalidation yet)
+### `cache_entries`, `cache_sources` (IMPLEMENTED)
 `cache_entries`: `cache_id` PK, `user_id`, `cache_key` (HMAC-SHA-256 of user id, query, embedding model, top_k, responder, retrieval version, cache format version), `response_payload` **S**, `status`, `created_at`; unique `(user_id, cache_key)`. `cache_sources`: `(cache_id, source_fact_id, user_id)` with composite foreign keys. An entry needs at least one source, and is refused if its response contains the exact value of an undeclared fact. Lookup skips entries with any non-active source.
 
 ### `adapter_builds`, `adapter_training_sources` (SCHEMA ONLY)
 `adapter_builds`: `adapter_id` PK, `user_id`, `model_id`, `path`, `status` (`building`, `active`, `superseded`, `removed`, `failed`), `build_version` (at least 1, unique per user), `created_at`. `adapter_training_sources`: `(adapter_id, fact_id, user_id)` with composite foreign keys. No adapter training exists; nothing writes these tables.
 
-### `deletion_requests` (SCHEMA ONLY)
+### `deletion_requests` (IMPLEMENTED)
 `request_id` PK, `user_id` (no FK), `scope` (`fact`/`user`), `fact_id` (no FK), `status` (`pending`, `in_progress`, `completed`, `partial_failure`, `failed`), `created_at`, `completed_at`. Checks: a fact-scope request needs a `fact_id` and a user-scope request forbids one; `completed_at` is set exactly when the status is terminal.
 
-### `deletion_manifest` (SCHEMA ONLY)
+### `deletion_manifest` (IMPLEMENTED)
 `(request_id, artifact_id, artifact_type)` PK. `request_id` references `deletion_requests`; `artifact_id` has no FK. `artifact_type` allows `fact` as well as the derived types. `action`: `delete`, `invalidate`, `rebuild`, `unload_and_delete`. `status`: `pending`, `completed`, `failed`, `not_applicable`. `error_code` is required exactly when the status is `failed`.
 
-### `audit_events` (SCHEMA ONLY)
+### `audit_events` (IMPLEMENTED)
 `event_id` INTEGER autoincrement, `request_id` (nullable FK), `event_type`, `status`, `timestamp`, `metadata_json`. **Append-only:** triggers abort any `UPDATE` or `DELETE`. `metadata_json` must be value-free; the database cannot check that, so the audit repository in a later phase must.
 
 ### `dataset_runs` (IMPLEMENTED)
@@ -86,6 +86,9 @@ Value-free record of how a dataset was generated: `run_id` PK (hash of seed, gen
 
 ### `schema_migrations` (IMPLEMENTED)
 `version` PK, `name`, `checksum` (SHA-256 of the migration SQL), `applied_at`.
+
+### `deletion_components`, `deletion_reindex` (IMPLEMENTED, migration 6)
+`deletion_components`: `(request_id, component)` PK, `required`, `status`, `error_code`, `updated_at`. `deletion_reindex`: `(request_id, fact_id)` retained facts that need fresh chunks. Migration 6 also adds the `user` manifest type, the `skipped` state and a unique index giving one request per target.
 
 ## Migrations
 
@@ -96,6 +99,7 @@ Value-free record of how a dataset was generated: `run_id` PK (hash of seed, gen
 | 3 | `deletion_and_audit` | deletion_requests, deletion_manifest, audit_events and its triggers |
 | 4 | `dataset_runs` | dataset_runs |
 | 5 | `payloads_and_cache_key_secret` | artifact_payloads, cache_key_secret |
+| 6 | `deletion_engine` | manifest rebuilt; deletion_components, deletion_reindex; unique request per target |
 
 `migrate(conn)` applies pending migrations in order, each atomically with its bookkeeping row. It refuses to run if the history has gaps, if the database is newer than the code, or if an applied migration's checksum no longer matches. Never edit a released migration; add a new one.
 
@@ -117,7 +121,9 @@ All SQL uses bound parameters. The only interpolated text is a run of `?` placeh
 
 Phase 3 functions: `ingest_document`, `retrieve`, `store_response`, `lookup_response`, `answer_query`, `find_dependent_cache_ids`, `inspect_database`.
 
-**NOT IMPLEMENTED:** repositories for adapter builds, deletion requests, manifests and audit events; descendant lookup for adapter builds; any deletion or cache invalidation operation.
+Phase 4 functions: `delete_one_fact`, `delete_user`, `build_report`. See `docs/deletion_semantics.md`.
+
+**NOT IMPLEMENTED:** adapter repository, adapter removal or rebuild, verification.
 
 ## Synthetic data generator
 
@@ -136,7 +142,7 @@ Configuration (`generator:` in `configs/default.yaml`; a small sample is `config
 
 - `UNIQUE(value)` assumes every fact value is a unique synthetic canary, as specification 10.1 requires.
 - The default embedder is a lexical test backend, not a semantic model.
-- Removing a row does not overwrite its bytes in the SQLite file; `secure_delete` / `VACUUM` are not configured yet.
+- Deletion uses `secure_delete` and `VACUUM`; old disk blocks are still not covered.
 - The orphan-artifact rule (at least one source) is enforced by the repository and a check query, not by a database constraint.
 - Concurrency across processes has not been tested; `BEGIN IMMEDIATE` serializes writers on one database file.
 - Tested on Linux with Python 3.13 and SQLite 3.53.1. **NOT RUN** on Windows with Python 3.14.

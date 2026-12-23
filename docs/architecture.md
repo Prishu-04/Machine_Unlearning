@@ -1,10 +1,10 @@
-# PGMU Architecture (Phase 3: retrieval and cache)
+# PGMU Architecture (Phase 4: deletion)
 
 This document maps the code to `PGMU_Research_Vision_and_Implementation_Spec.md` and says what exists and what does not. Status labels: **IMPLEMENTED**, **NOT IMPLEMENTED**.
 
 ## Scope
 
-Phase 1 delivered the skeleton and Phase 2 the schema, repositories, synthetic data and lineage. **Phase 3 adds document/chunk ingestion, embeddings, user-scoped retrieval, a response cache with source dependencies, and value-free inspection.** There is still **no deletion, cache invalidation, adapter, verification or reporting code**, and no language model. Nothing here supports a claim about deletion or unlearning. Column-level detail is in `docs/data_dictionary.md`.
+Phase 1 delivered the skeleton and Phase 2 the schema, repositories, synthetic data and lineage. **Phase 3 adds document/chunk ingestion, embeddings, user-scoped retrieval, a response cache with source dependencies, and value-free inspection.** **Phase 4 adds the deletion engine** (`pgmu/deletion/`, `docs/deletion_semantics.md`). There is still **no adapter, verification or reporting code**, and no language model. Nothing here supports a claim about unlearning. Column-level detail is in `docs/data_dictionary.md`.
 
 Data flow: `facts → ingest_document → document + chunks + embeddings (each with source fact ids) → retrieve(user_id, query) → answer_query → cache entry (with source fact ids)`.
 
@@ -15,7 +15,7 @@ Data flow: `facts → ingest_document → document + chunks + embeddings (each w
 - **Embedding backends.** Default `pgmu-test-hashing-v1` is a deterministic TEST backend (shared words only). `sentence_transformers` loads a local model only (`local_files_only=True`); it is NOT RUN.
 - **Sources are exact by construction:** chunk text is generated from precisely the facts registered as its sources.
 - **The cached "response" is the top retrieved chunk** (extractive); no model generates it. All facts in that chunk become cache dependencies.
-- **A cache entry is not refreshed when new documents are added.** Deletion-driven invalidation is Phase 4.
+- **A cache entry is not refreshed when new documents are added.** Deletion removes dependent entries.
 
 ## Selected mode
 
@@ -40,11 +40,11 @@ Planned modules, created only in the phase that has a first consumer for them:
 
 | Planned module | Specification reference | Status |
 |---|---|---|
-| repositories for adapters, deletion requests, manifest, audit | 7.2.F, 7.2.H | SCHEMA ONLY; repositories NOT IMPLEMENTED |
+| repository for adapters | 7.2.F | SCHEMA ONLY |
 | `pgmu/ingestion/`, `pgmu/retrieval/` | 7.2.C, 7.2.D | IMPLEMENTED (test embedder by default) |
-| `pgmu/cache/` | 7.2.E | IMPLEMENTED except invalidation |
+| `pgmu/cache/` | 7.2.E | IMPLEMENTED |
 | `pgmu/adapters/` | 7.2.F, 9.3 | NOT IMPLEMENTED |
-| `pgmu/deletion/` | 5.1 | NOT IMPLEMENTED |
+| `pgmu/deletion/` | 5.1 | IMPLEMENTED except adapter removal/rebuild |
 | `pgmu/verification/`, `pgmu/evaluation/` | 7.2.G, 10, 11 | NOT IMPLEMENTED |
 | `pgmu/reporting/` | 7.2.H | NOT IMPLEMENTED |
 
@@ -67,6 +67,8 @@ retrieval.search      ->  retrieval.embeddings, db.errors
 ingestion.documents   ->  core.domain, db.*, provenance, retrieval.embeddings, storage
 cache.responses       ->  db.*, retrieval
 provenance.inspect    ->  (sqlite3 only)
+deletion.records      ->  (sqlite3 only)
+deletion.service      ->  deletion.records, ingestion, retrieval.embeddings, db.*
 demo                  ->  cache, ingestion, retrieval, generation, storage, db.*
 cli                   ->  api.app, core.*, db.*, generation, storage, provenance, retrieval, demo
 ```
