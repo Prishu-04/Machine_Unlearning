@@ -56,7 +56,7 @@ def test_migrate_is_idempotent() -> None:
 def test_migrate_upgrades_a_database_that_is_one_version_behind() -> None:
     conn = connect(IN_MEMORY)
     assert migrate(conn, MIGRATIONS[:2]) == [1, 2]
-    assert migrate(conn) == [3, 4]
+    assert migrate(conn) == [3, 4, 5]
     assert current_version(conn) == LATEST_VERSION
 
 
