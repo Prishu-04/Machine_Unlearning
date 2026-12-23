@@ -2,7 +2,7 @@
 
 A local, reproducible research prototype that uses **synthetic data only**. It does not claim to delete information from ChatGPT, Claude, or any other provider's infrastructure.
 
-**Status: Phase 3 (retrieval and cache).** Synthetic data, SQLite schema, provenance, document/chunk ingestion, user-scoped retrieval and a response cache with source dependencies exist. The default embedder is a **non-semantic test backend**. Deletion, cache invalidation, adapters, verification and reporting are **NOT IMPLEMENTED**. See `docs/architecture.md` and `docs/data_dictionary.md`.
+**Status: Phase 4 (deletion).** Synthetic data, storage, provenance, retrieval, cache and transactional deletion of records and derived artifacts exist. The default embedder is a **non-semantic test backend**. Adapters, verification and reporting are **NOT IMPLEMENTED**, and nothing here is model unlearning. See `docs/deletion_semantics.md`.
 
 ## Requirements
 
@@ -58,6 +58,15 @@ python -m pgmu inspect --config configs\dataset_small.yaml
 
 Optional real embedder (NOT RUN by the author): install the `model` extra, download a model yourself, then set `retrieval.backend: sentence_transformers` and `models.embedding_model_id`. To run its test, set `PGMU_TEST_EMBEDDING_MODEL` to the model id.
 
+## Deletion
+
+```bat
+python -m pgmu delete-fact --user USER_ID --fact FACT_ID --config configs\dataset_small.yaml
+python -m pgmu delete-user --user USER_ID --config configs\dataset_small.yaml
+```
+
+Get the ids from `inspect`. Deletion is permanent. Read `docs/deletion_semantics.md` for exactly what is and is not removed.
+
 ## Run the local API
 
 ```bat
@@ -86,8 +95,9 @@ src/pgmu/generation/        deterministic synthetic data
 src/pgmu/ingestion/         documents, chunks, embeddings from facts
 src/pgmu/retrieval/         embedders, user-scoped search
 src/pgmu/cache/             response cache with source facts
+src/pgmu/deletion/          deletion engine, manifest, audit
 src/pgmu/api/               FastAPI app (health only)
-src/pgmu/cli.py             `python -m pgmu smoke | generate | ingest | inspect | demo | serve`
+src/pgmu/cli.py             `python -m pgmu smoke | generate | ingest | inspect | demo | delete-* | serve`
 tests/unit, tests/integration
 ```
 
