@@ -3,9 +3,8 @@
 Lineage model: every artifact lists the facts it derives from **directly** in
 ``artifact_sources`` (a document from one fact, a chunk from several). A fact's
 descendants are therefore all artifacts that cite it, found with one indexed
-join; no recursive traversal is needed. Cache entries and adapter builds follow
-the same pattern in their own tables and are resolved in the phase that creates
-them.
+join; no recursive traversal is needed. Cache entries follow the same pattern in
+``cache_sources``. Adapter builds will be resolved in the phase that creates them.
 
 Every function takes a ``user_id`` and filters on it.
 """
@@ -145,6 +144,21 @@ def find_descendant_artifacts(conn: sqlite3.Connection, user_id: str, fact_id: s
         )
     ]
     return _artifacts_by_ids(conn, user_id, ids)
+
+
+def find_dependent_cache_ids(conn: sqlite3.Connection, user_id: str, fact_id: str) -> list[str]:
+    """Ids of this user's cache entries that depend on ``fact_id``.
+
+    Raises:
+        NotFoundError: if the fact does not exist for this user.
+    """
+    if get_fact(conn, user_id, fact_id) is None:
+        raise NotFoundError("fact not found for this user")
+    rows = conn.execute(
+        "SELECT cache_id FROM cache_sources WHERE user_id = ? AND source_fact_id = ? ORDER BY cache_id",
+        (user_id, fact_id),
+    ).fetchall()
+    return [row[0] for row in rows]
 
 
 def list_lineage_edges(conn: sqlite3.Connection, user_id: str) -> list[LineageEdge]:

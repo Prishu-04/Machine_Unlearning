@@ -213,11 +213,31 @@ _M4_DATASET_RUNS = Migration(
     ),
 )
 
+_M5_PAYLOADS = Migration(
+    5,
+    "payloads_and_cache_key_secret",
+    (
+        # Text of documents and chunks. Sensitive: it contains fact values.
+        """CREATE TABLE artifact_payloads (
+    artifact_id TEXT NOT NULL PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    content     TEXT NOT NULL CHECK (length(content) >= 1),
+    FOREIGN KEY (artifact_id, user_id) REFERENCES artifacts (artifact_id, user_id)
+) STRICT""",
+        # Random per-database key for HMAC cache keys, so no plain hash of a query is stored.
+        """CREATE TABLE cache_key_secret (
+    id     INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    secret BLOB NOT NULL CHECK (length(secret) = 32)
+) STRICT""",
+    ),
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     _M1_CORE_LINEAGE,
     _M2_CACHE_AND_ADAPTERS,
     _M3_DELETION_AND_AUDIT,
     _M4_DATASET_RUNS,
+    _M5_PAYLOADS,
 )
 LATEST_VERSION = MIGRATIONS[-1].version
 

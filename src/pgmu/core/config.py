@@ -105,6 +105,13 @@ class GeneratorConfig(_StrictModel):
         return self
 
 
+class RetrievalConfig(_StrictModel):
+    # "test_hashing" is a deterministic lexical TEST backend, not a semantic model.
+    backend: Literal["test_hashing", "sentence_transformers"] = "test_hashing"
+    facts_per_chunk: int = Field(default=2, ge=1, le=20)
+    top_k: int = Field(default=3, ge=1, le=50)
+
+
 class Settings(_StrictModel):
     mode: Literal["A", "B", "C"]
     seed: int = Field(default=20261225, ge=0, le=2**32 - 1)
@@ -114,6 +121,13 @@ class Settings(_StrictModel):
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     adapter: AdapterConfig = Field(default_factory=AdapterConfig)
     generator: GeneratorConfig = Field(default_factory=GeneratorConfig)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+
+    @model_validator(mode="after")
+    def _check_embedding_backend(self) -> Settings:
+        if self.retrieval.backend == "sentence_transformers" and self.models.embedding_model_id is None:
+            raise ValueError("retrieval.backend 'sentence_transformers' requires models.embedding_model_id")
+        return self
 
     @model_validator(mode="after")
     def _check_adapter_consistency(self) -> Settings:

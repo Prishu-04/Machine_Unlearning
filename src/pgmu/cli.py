@@ -1,4 +1,4 @@
-"""Command-line entry point: ``python -m pgmu smoke | generate | serve``."""
+"""Command-line entry point: ``python -m pgmu smoke | generate | ingest | inspect | demo | serve``."""
 
 from __future__ import annotations
 
@@ -14,10 +14,13 @@ from typing import Any
 from pgmu.api.app import build_health, create_app
 from pgmu.core.config import ConfigError, load_settings
 from pgmu.core.safe_logging import configure_logging
-from pgmu.db.connection import IN_MEMORY, connect
+from pgmu.db.connection import IN_MEMORY, connect, transaction
 from pgmu.db.errors import DatabaseError, RepositoryError
+from pgmu.demo import ingest_all, run_demo
 from pgmu.db.migrations import LATEST_VERSION, current_version, migrate
 from pgmu.generation.synthetic import GenerationError, exposure_histogram, generate_dataset
+from pgmu.provenance.inspect import inspect_database
+from pgmu.retrieval.embeddings import EmbeddingUnavailableError, build_embedder
 from pgmu.storage.dataset import store_dataset
 from pgmu.storage.repositories import count_users
 
@@ -115,6 +118,70 @@ def run_generate(config_path: Path | None) -> tuple[int, dict[str, Any]]:
         conn.close()
 
 
+def run_ingest(config_path: Path | None) -> tuple[int, dict[str, Any]]:
+    """Create documents, chunks and embeddings for the users in the configured database."""
+    try:
+        settings = load_settings(config_path)
+    except ConfigError as exc:
+        return EXIT_CONFIG_ERROR, {"status": "error", "error": str(exc)}
+    configure_logging(settings.logging.level, settings.logging.format)
+    if not settings.paths.db_path.is_file():
+        return EXIT_CHECK_FAILED, {"status": "error", "error": "database not found; run 'generate' first"}
+    conn = None
+    try:
+        conn = connect(settings.paths.db_path)
+        migrate(conn)
+        if count_users(conn) == 0:
+            return EXIT_CHECK_FAILED, {"status": "error", "error": "database has no users; run 'generate' first"}
+        if conn.execute("SELECT 1 FROM artifacts LIMIT 1").fetchone() is not None:
+            return EXIT_CHECK_FAILED, {"status": "error", "error": "database already has artifacts"}
+        embedder = build_embedder(settings)
+        with transaction(conn):
+            chunks = ingest_all(conn, embedder, settings.retrieval.facts_per_chunk)
+        return EXIT_OK, {"status": "ok", "embedding_backend": embedder.model_name, "chunks": chunks}
+    except (EmbeddingUnavailableError, RepositoryError, DatabaseError) as exc:
+        return EXIT_CHECK_FAILED, {"status": "error", "error": str(exc)}
+    except sqlite3.Error as exc:
+        return EXIT_CHECK_FAILED, {"status": "error", "error_type": type(exc).__name__}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def run_inspect(config_path: Path | None, user_id: str | None) -> tuple[int, dict[str, Any]]:
+    """Ids, types and source ids only. Does not create or migrate the database."""
+    try:
+        settings = load_settings(config_path)
+    except ConfigError as exc:
+        return EXIT_CONFIG_ERROR, {"status": "error", "error": str(exc)}
+    configure_logging(settings.logging.level, settings.logging.format)
+    if not settings.paths.db_path.is_file():
+        return EXIT_CHECK_FAILED, {"status": "error", "error": "database not found"}
+    conn = None
+    try:
+        conn = connect(settings.paths.db_path)
+        if current_version(conn) != LATEST_VERSION:
+            return EXIT_CHECK_FAILED, {"status": "error", "error": "database schema is not current; run 'ingest'"}
+        return EXIT_OK, {"status": "ok", **inspect_database(conn, user_id)}
+    except (DatabaseError, sqlite3.Error) as exc:
+        return EXIT_CHECK_FAILED, {"status": "error", "error_type": type(exc).__name__}
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def run_demo_command(config_path: Path | None) -> tuple[int, dict[str, Any]]:
+    try:
+        settings = load_settings(config_path)
+    except ConfigError as exc:
+        return EXIT_CONFIG_ERROR, {"status": "error", "error": str(exc)}
+    configure_logging(settings.logging.level, settings.logging.format)
+    try:
+        return EXIT_OK, run_demo(settings)
+    except (EmbeddingUnavailableError, GenerationError, RepositoryError, DatabaseError) as exc:
+        return EXIT_CHECK_FAILED, {"status": "error", "error": str(exc)}
+
+
 def run_serve(config_path: Path | None) -> int:
     try:
         settings = load_settings(config_path)
@@ -137,10 +204,15 @@ def _build_parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("smoke", "load configuration, build the app, check health and schema; print a JSON report"),
         ("generate", "create the SQLite database and fill it with a deterministic synthetic dataset"),
+        ("ingest", "create documents, chunks and embeddings for the generated users"),
+        ("inspect", "list artifact and cache ids, types and source ids (no payloads)"),
+        ("demo", "synthetic retrieval demonstration in a temporary database"),
         ("serve", "run the local API on the configured loopback address"),
     ):
         sub = subcommands.add_parser(name, help=help_text)
         sub.add_argument("--config", type=Path, default=None, help="path to a YAML config (default: configs/default.yaml)")
+        if name == "inspect":
+            sub.add_argument("--user", default=None, help="show only this user id")
     return parser
 
 
@@ -152,6 +224,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return code
     if args.command == "generate":
         code, report = run_generate(args.config)
+        print(json.dumps(report, indent=2))
+        return code
+    if args.command in ("ingest", "inspect", "demo"):
+        if args.command == "ingest":
+            code, report = run_ingest(args.config)
+        elif args.command == "inspect":
+            code, report = run_inspect(args.config, args.user)
+        else:
+            code, report = run_demo_command(args.config)
         print(json.dumps(report, indent=2))
         return code
     return run_serve(args.config)
