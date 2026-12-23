@@ -42,3 +42,18 @@ def test_demo_prints_counts_and_no_values(default_config, capsys):
 def test_real_backend_requires_a_model_id(write_config, capsys):
     path = str(write_config("mode: B\nretrieval: {backend: sentence_transformers}\n"))
     assert _run(capsys, "demo", "--config", path)[0] == 2
+
+
+def test_inspect_upgrades_an_older_database(write_config, tmp_path, monkeypatch, capsys):
+    from pgmu.db.connection import connect
+    from pgmu.db.migrations import LATEST_VERSION, MIGRATIONS, current_version, migrate
+
+    path = str(write_config(CONFIG))
+    monkeypatch.chdir(tmp_path)
+    conn = connect("data/pgmu.sqlite3")
+    migrate(conn, MIGRATIONS[:4])
+    conn.close()
+    assert _run(capsys, "inspect", "--config", path)[0] == 0
+    conn = connect("data/pgmu.sqlite3")
+    assert current_version(conn) == LATEST_VERSION
+    conn.close()

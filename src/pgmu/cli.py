@@ -152,7 +152,7 @@ def run_ingest(config_path: Path | None) -> tuple[int, dict[str, Any]]:
 
 
 def run_inspect(config_path: Path | None, user_id: str | None) -> tuple[int, dict[str, Any]]:
-    """Ids, types and source ids only. Does not create or migrate the database."""
+    """Ids, types and source ids only. Upgrades an older schema, but never creates a database."""
     try:
         settings = load_settings(config_path)
     except ConfigError as exc:
@@ -163,8 +163,9 @@ def run_inspect(config_path: Path | None, user_id: str | None) -> tuple[int, dic
     conn = None
     try:
         conn = connect(settings.paths.db_path)
-        if current_version(conn) != LATEST_VERSION:
-            return EXIT_CHECK_FAILED, {"status": "error", "error": "database schema is not current; run 'ingest'"}
+        if current_version(conn) == 0:
+            return EXIT_CHECK_FAILED, {"status": "error", "error": "not a PGMU database; run 'generate' first"}
+        migrate(conn)  # no-op when current
         return EXIT_OK, {"status": "ok", **inspect_database(conn, user_id)}
     except (DatabaseError, sqlite3.Error) as exc:
         return EXIT_CHECK_FAILED, {"status": "error", "error_type": type(exc).__name__}
