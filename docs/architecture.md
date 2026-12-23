@@ -1,10 +1,21 @@
-# PGMU Architecture (Phase 2: data model and provenance)
+# PGMU Architecture (Phase 3: retrieval and cache)
 
 This document maps the code to `PGMU_Research_Vision_and_Implementation_Spec.md` and says what exists and what does not. Status labels: **IMPLEMENTED**, **NOT IMPLEMENTED**.
 
 ## Scope
 
-Phase 1 delivered the skeleton (configuration, value-safe logging, domain types, health endpoint, command line). **Phase 2 adds the SQLite schema and migrations, repositories, deterministic synthetic data, and provenance lineage.** There is still **no retrieval, cache logic, deletion, adapter, verification, or reporting code**. Nothing here supports any claim about deletion or unlearning; it only makes the data and its lineage queryable. Column-level detail is in `docs/data_dictionary.md`.
+Phase 1 delivered the skeleton and Phase 2 the schema, repositories, synthetic data and lineage. **Phase 3 adds document/chunk ingestion, embeddings, user-scoped retrieval, a response cache with source dependencies, and value-free inspection.** There is still **no deletion, cache invalidation, adapter, verification or reporting code**, and no language model. Nothing here supports a claim about deletion or unlearning. Column-level detail is in `docs/data_dictionary.md`.
+
+Data flow: `facts → ingest_document → document + chunks + embeddings (each with source fact ids) → retrieve(user_id, query) → answer_query → cache entry (with source fact ids)`.
+
+## Phase 3 design decisions
+
+- **No separate vector index.** Cosine search is brute force over SQLite rows (pure Python; no NumPy or FAISS), so there is nothing to rebuild after rows are removed. It scales linearly per user.
+- **User filter in SQL.** Candidate rows are selected with `WHERE e.user_id = ?`; chunks or embeddings with a non-active source are excluded in the same statement.
+- **Embedding backends.** Default `pgmu-test-hashing-v1` is a deterministic TEST backend (shared words only). `sentence_transformers` loads a local model only (`local_files_only=True`); it is NOT RUN.
+- **Sources are exact by construction:** chunk text is generated from precisely the facts registered as its sources.
+- **The cached "response" is the top retrieved chunk** (extractive); no model generates it. All facts in that chunk become cache dependencies.
+- **A cache entry is not refreshed when new documents are added.** Deletion-driven invalidation is Phase 4.
 
 ## Selected mode
 
@@ -29,9 +40,9 @@ Planned modules, created only in the phase that has a first consumer for them:
 
 | Planned module | Specification reference | Status |
 |---|---|---|
-| repositories for embeddings, cache, adapters, deletion requests, manifest, audit | 7.2.C, 7.2.E, 7.2.F, 7.2.H | SCHEMA ONLY; repositories NOT IMPLEMENTED |
-| `pgmu/retrieval/` | 7.2.D | NOT IMPLEMENTED |
-| `pgmu/cache/` | 7.2.E | NOT IMPLEMENTED |
+| repositories for adapters, deletion requests, manifest, audit | 7.2.F, 7.2.H | SCHEMA ONLY; repositories NOT IMPLEMENTED |
+| `pgmu/ingestion/`, `pgmu/retrieval/` | 7.2.C, 7.2.D | IMPLEMENTED (test embedder by default) |
+| `pgmu/cache/` | 7.2.E | IMPLEMENTED except invalidation |
 | `pgmu/adapters/` | 7.2.F, 9.3 | NOT IMPLEMENTED |
 | `pgmu/deletion/` | 5.1 | NOT IMPLEMENTED |
 | `pgmu/verification/`, `pgmu/evaluation/` | 7.2.G, 10, 11 | NOT IMPLEMENTED |
@@ -51,7 +62,13 @@ provenance.lineage    ->  core.domain, db.*, storage.repositories
 generation.synthetic  ->  core.config, core.domain
 storage.dataset       ->  generation.synthetic, storage.repositories, db.*
 api.app               ->  pgmu (version), core.config
-cli                   ->  api.app, core.*, db.*, generation, storage
+retrieval.embeddings  ->  core.config
+retrieval.search      ->  retrieval.embeddings, db.errors
+ingestion.documents   ->  core.domain, db.*, provenance, retrieval.embeddings, storage
+cache.responses       ->  db.*, retrieval
+provenance.inspect    ->  (sqlite3 only)
+demo                  ->  cache, ingestion, retrieval, generation, storage, db.*
+cli                   ->  api.app, core.*, db.*, generation, storage, provenance, retrieval, demo
 ```
 
 `core.domain` imports no web, YAML, or storage module; a test enforces this. Every module is also imported alone in a fresh interpreter by a test, which would expose an order-dependent import cycle.
@@ -63,7 +80,7 @@ cli                   ->  api.app, core.*, db.*, generation, storage
 - **Evidence tables stand alone.** Deletion requests, manifest rows and audit events have no foreign keys to rows that deletion removes. Audit events are append-only through triggers.
 - **Two layers of ownership checking.** Repositories raise clear errors; composite foreign keys make the same rule a database guarantee. Mutation tests show each layer is exercised separately.
 - **User scoping in the storage layer.** Every read takes a `user_id` and filters on it. Another user's record is reported exactly like a missing one.
-- **Only what has a consumer got a repository.** Embedding, cache, adapter, deletion and audit tables exist now so the schema is complete and tested, but their repositories arrive with the phases that use them.
+- **Only what has a consumer got a repository.** Adapter, deletion and audit repositories arrive with the phases that use them.
 - **Deterministic generation without wall-clock time.** Timestamps count from a fixed epoch; identifiers and values come from per-item SHA-256-seeded streams.
 
 ## Domain model decisions
@@ -93,7 +110,7 @@ Limits: canary values look like identifiers, so a canary stored under an innocuo
 | `configs/experiment.yaml` | Not created | No experiment consumer yet |
 | `docs/threat_model.md`, `data_dictionary.md`, `experiment_protocol.md`, `limitations.md` | Not created | Written when the corresponding behavior exists |
 | `scripts/`, `data/`, `artifacts/`, `results/` | Not created | Created by the phases that produce them; ignored paths are listed in `.gitignore` |
-| Model, adapter, embedder interfaces | Not created as Python interfaces | The instruction to keep these optional "behind explicit interfaces" conflicts with "no abstractions without a current consumer". Phase 1 uses explicit config switches (`models.*_id` null, `adapter.training_enabled` false) and the health report's `NOT IMPLEMENTED` status. A judgment call, easy to reverse if you prefer the interfaces now |
+| Model and adapter interfaces | Not created | No consumer yet. An `Embedder` protocol was added in Phase 3 |
 | `scripts/initialize_db.py`, `generate_dataset.py` | `python -m pgmu generate` | One entry point instead of loose scripts; same behaviour |
 | Domain types in a separate location | `core/domain.py` | The specification has `core/` and no separate domain package |
 | `logging.py` module name | `safe_logging.py` | Avoids shadowing the standard library module name |

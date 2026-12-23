@@ -1,4 +1,4 @@
-# PGMU Data Dictionary (Phase 2)
+# PGMU Data Dictionary (Phase 3)
 
 Schema version **4** (`pgmu.db.migrations`). All data is synthetic. Status labels: **IMPLEMENTED**, **SCHEMA ONLY** (table exists and its constraints are tested, but no repository code yet), **NOT IMPLEMENTED**.
 
@@ -57,11 +57,17 @@ One row per (artifact, source fact). Primary key `(artifact_id, source_fact_id)`
 
 An artifact must have at least one source. SQLite cannot enforce this across two tables at commit time, so `register_artifact` writes the artifact and all of its sources in one transaction, and `find_orphan_artifacts` detects any violation.
 
-### `embeddings` (SCHEMA ONLY)
-Vector detail for an `embedding` artifact. `artifact_id` (PK) is the embedding artifact; `chunk_artifact_id` is the chunk it encodes; `model_name`, `dim`, `vector` BLOB **S**, `status`. Four composite foreign keys guarantee that the first is an `embedding`-type artifact, the second a `chunk`-type artifact, and both belong to `user_id`.
+### `embeddings` (IMPLEMENTED)
+Vector detail for an `embedding` artifact. `artifact_id` (PK) is the embedding artifact; `chunk_artifact_id` is the chunk it encodes; `model_name`, `dim`, `vector` BLOB **S** (unit-length float32, native byte order), `status`. Four composite foreign keys guarantee the artifact types and same-user ownership. Source facts are in `artifact_sources` under the embedding artifact id and equal the chunk's sources.
 
-### `cache_entries`, `cache_sources` (SCHEMA ONLY)
-`cache_entries`: `cache_id` PK, `user_id`, `cache_key`, `response_payload` **S**, `status`, `created_at`; unique `(user_id, cache_key)`. `cache_sources`: `(cache_id, source_fact_id, user_id)` with composite foreign keys, so a cache entry lists the facts it depends on. A cache entry that used a retrieved chunk lists all of that chunk's facts; the cache registrar (a later phase) is responsible for this.
+### `artifact_payloads` (IMPLEMENTED, migration 5)
+`artifact_id` PK, `user_id`, `content` **S**: the text of a document or chunk. Composite foreign key to `artifacts`. The artifact's `payload_ref` is `sqlite:artifact_payloads`.
+
+### `cache_key_secret` (IMPLEMENTED, migration 5)
+One row holding a random 32-byte key **S** for HMAC cache keys.
+
+### `cache_entries`, `cache_sources` (IMPLEMENTED; no invalidation yet)
+`cache_entries`: `cache_id` PK, `user_id`, `cache_key` (HMAC-SHA-256 of user id, query, embedding model, top_k, responder, retrieval version, cache format version), `response_payload` **S**, `status`, `created_at`; unique `(user_id, cache_key)`. `cache_sources`: `(cache_id, source_fact_id, user_id)` with composite foreign keys. An entry needs at least one source, and is refused if its response contains the exact value of an undeclared fact. Lookup skips entries with any non-active source.
 
 ### `adapter_builds`, `adapter_training_sources` (SCHEMA ONLY)
 `adapter_builds`: `adapter_id` PK, `user_id`, `model_id`, `path`, `status` (`building`, `active`, `superseded`, `removed`, `failed`), `build_version` (at least 1, unique per user), `created_at`. `adapter_training_sources`: `(adapter_id, fact_id, user_id)` with composite foreign keys. No adapter training exists; nothing writes these tables.
@@ -89,6 +95,7 @@ Value-free record of how a dataset was generated: `run_id` PK (hash of seed, gen
 | 2 | `cache_and_adapters` | cache_entries, cache_sources, adapter_builds, adapter_training_sources |
 | 3 | `deletion_and_audit` | deletion_requests, deletion_manifest, audit_events and its triggers |
 | 4 | `dataset_runs` | dataset_runs |
+| 5 | `payloads_and_cache_key_secret` | artifact_payloads, cache_key_secret |
 
 `migrate(conn)` applies pending migrations in order, each atomically with its bookkeeping row. It refuses to run if the history has gaps, if the database is newer than the code, or if an applied migration's checksum no longer matches. Never edit a released migration; add a new one.
 
@@ -108,7 +115,9 @@ Value-free record of how a dataset was generated: `run_id` PK (hash of seed, gen
 
 All SQL uses bound parameters. The only interpolated text is a run of `?` placeholders.
 
-**NOT IMPLEMENTED:** repositories for embeddings, cache entries, adapter builds, deletion requests, manifests and audit events; descendant lookup for cache entries and adapter builds; any deletion operation.
+Phase 3 functions: `ingest_document`, `retrieve`, `store_response`, `lookup_response`, `answer_query`, `find_dependent_cache_ids`, `inspect_database`.
+
+**NOT IMPLEMENTED:** repositories for adapter builds, deletion requests, manifests and audit events; descendant lookup for adapter builds; any deletion or cache invalidation operation.
 
 ## Synthetic data generator
 
@@ -126,7 +135,8 @@ Configuration (`generator:` in `configs/default.yaml`; a small sample is `config
 ## Known limitations
 
 - `UNIQUE(value)` assumes every fact value is a unique synthetic canary, as specification 10.1 requires.
-- Chunks and embeddings are not generated yet; tests create artifacts directly.
+- The default embedder is a lexical test backend, not a semantic model.
+- Removing a row does not overwrite its bytes in the SQLite file; `secure_delete` / `VACUUM` are not configured yet.
 - The orphan-artifact rule (at least one source) is enforced by the repository and a check query, not by a database constraint.
 - Concurrency across processes has not been tested; `BEGIN IMMEDIATE` serializes writers on one database file.
 - Tested on Linux with Python 3.13 and SQLite 3.53.1. **NOT RUN** on Windows with Python 3.14.
